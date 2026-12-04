@@ -140,8 +140,10 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--gold)}
         <select id="fGia" aria-label="Mức giá"><option value="">Mức giá</option><option value="0-100">Dưới 100 tr</option><option value="100-200">100 – 200 tr</option><option value="200-500">200 – 500 tr</option><option value="500-1000">500 tr – 1 tỷ</option><option value="lh">Liên hệ (từ 1 tỷ)</option><option value="custom">Tự nhập…</option></select>
         <span id="giaCustom" hidden><input class="in" id="gMin" type="number" min="0" placeholder="Từ (tr)" style="width:90px"> – <input class="in" id="gMax" type="number" min="0" placeholder="Đến (tr)" style="width:90px"></span>
         <select id="fDate" aria-label="Lịch đấu giá"><option value="">Lịch đấu giá</option><option value="1">Đã có lịch</option><option value="0">Chưa có lịch</option></select>
+        <select id="fDay" aria-label="Ngày đấu"><option value="">Ngày đấu</option></select>
         <select id="sort" aria-label="Sắp xếp"><option value="hot">Nổi bật trước</option><option value="date">Lịch ĐG gần nhất</option><option value="reg">Nhiều người ĐK</option><option value="none">Theo kho</option></select>
       </div>
+      <div class="row" id="dayRow" hidden><div class="btns" id="fDays"><span>NGÀY ĐẤU</span></div></div>
       <div class="row"><div class="btns" id="fLetters"><span>CHỮ</span></div></div>
       <div class="row"><div class="btns round" id="fAvoid" title="Bỏ các biển có chứa số này. Chọn được nhiều số."><span>TRÁNH SỐ</span></div></div>
       <div class="row"><div class="btns round" id="fDigits" title="Tổng 5 số cuối, lấy hàng đơn vị (0 = 10 nút). Chọn được nhiều nút."><span>NÚT (TỔNG SỐ)</span></div></div>
@@ -272,7 +274,7 @@ async function start(){
   $("fSrc").insertAdjacentHTML("beforeend", SRC.map(x => `<option value="${esc(x.id)}">${esc(x.name)} (${N(x.len)})</option>`).join(""));
   $("fSrc").value = [...$("fSrc").options].some(o => o.value === keep) ? keep : "";
   $("sub").textContent = `${s.email}` + (live.updated ? ` · VPA cập nhật ${live.updated}` : "") + (IDX && IDX.updated ? ` · file VPA ${IDX.updated}` : "");
-  head(); stats(); fillProvs(); apply();
+  head(); stats(); fillProvs(); fillDays(); apply();
 }
 
 function stats(){
@@ -309,6 +311,33 @@ function fillLetters(){
   const box = $("fLetters"); box.querySelectorAll("button").forEach(b => b.remove());
   box.insertAdjacentHTML("beforeend", [`<button type="button" data-l="" class="${LETTER?"":"on"}">Tất cả</button>`].concat(ls.map(l => `<button type="button" data-l="${l}" class="${LETTER===l?"on":""}">${l}</button>`)).join(""));
 }
+function fillDays(){
+  const list = active(), dedupe = !$("fSrc").value, counts = new Map();
+  for (const s of list){
+    if (!s.date) continue;
+    for (let i = 0; i < s.len; i++){
+      if (dedupe && s.dup && s.dup[i]) continue;
+      const d = s.date[i];
+      if (d) counts.set(d, (counts.get(d) || 0) + 1);
+    }
+  }
+  const ds = [...counts.keys()].sort((a, b) => a - b);
+  const keep = $("fDay").value;
+  $("fDay").length = 1;
+  $("fDay").insertAdjacentHTML("beforeend", ds.map(d => `<option value="${d}">${KE.fmtDate(d)} (${N(counts.get(d))})</option>`).join(""));
+  $("fDay").value = ds.includes(+keep) ? keep : "";
+  const row = $("dayRow"), box = $("fDays");
+  if (!ds.length){ row.hidden = true; return; }
+  row.hidden = false;
+  const cur = $("fDay").value;
+  box.querySelectorAll("button").forEach(b => b.remove());
+  box.insertAdjacentHTML("beforeend", [`<button type="button" data-day="" class="${cur?"":"on"}">Tất cả</button>`]
+    .concat(ds.map(d => `<button type="button" data-day="${d}" class="${+cur===d?"on":""}">${KE.fmtDate(d)} <small style="opacity:.7">(${N(counts.get(d))})</small></button>`)).join(""));
+}
+function syncDayBtns(){
+  const cur = $("fDay").value;
+  document.querySelectorAll("#fDays button").forEach(b => b.classList.toggle("on", b.dataset.day === cur));
+}
 
 function apply(){
   if (!SRC.length) return;
@@ -324,6 +353,11 @@ function apply(){
     else if (!lh){ [lo, hi] = gv.split("-").map(Number); }
     RES = RES.filter(v => { const [s, i] = KE.unpack(LIST, v), g = KE.giaOf(s, i); if (g == null) return false;
       if (g < 0) return lh || hi === Infinity; return !lh && g >= lo && g < hi; });
+  }
+  // Lọc theo ngày đấu cụ thể
+  const dayVal = +$("fDay").value || 0;
+  if (dayVal){
+    RES = RES.filter(v => { const [s, i] = KE.unpack(LIST, v); return s.date && s.date[i] === dayVal; });
   }
   if ($("sort").value !== "none") KE.sortRes(LIST, RES, $("sort").value);
   $("cnt").textContent = N(RES.length);
@@ -350,7 +384,9 @@ function rowHtml(v){
 }
 function render(){
   const next = RES.slice(shown, shown + PAGE);
-  $("tb").insertAdjacentHTML("beforeend", next.length ? next.map(rowHtml).join("") : (shown ? "" : '<tr><td colspan="13" class="loadmsg">Không có biển phù hợp.</td></tr>'));
+  const dayVal = +$("fDay").value || 0;
+  const emptyMsg = dayVal ? `Không có biển phù hợp trong ngày đấu ${KE.fmtDate(dayVal)}.` : "Không có biển phù hợp.";
+  $("tb").insertAdjacentHTML("beforeend", next.length ? next.map(rowHtml).join("") : (shown ? "" : `<tr><td colspan="13" class="loadmsg">${emptyMsg}</td></tr>`));
   shown += next.length; $("more").hidden = shown >= RES.length;
   $("more").textContent = `Xem thêm (còn ${N(RES.length - shown)})`;
 }
@@ -378,10 +414,16 @@ $("fAvoid").insertAdjacentHTML("beforeend", ["0","1","2","3","4","5","6","7","8"
 $("fDigits").insertAdjacentHTML("beforeend", Array.from({length:10},(_,i)=>`<button type="button" data-d="${i+1}">${i+1}</button>`).join(""));
 
 let tq; $("q").addEventListener("input", () => { clearTimeout(tq); tq = setTimeout(apply, 300); });
-["fFmt","fYear","fType","fMenh","fDate","sort"].forEach(id => $(id).addEventListener("change", apply));
+["fFmt","fYear","fType","fMenh","sort"].forEach(id => $(id).addEventListener("change", apply));
+$("fDate").addEventListener("change", () => { if ($("fDate").value === "0") { $("fDay").value = ""; syncDayBtns(); } apply(); });
+$("fDay").addEventListener("change", () => { if ($("fDay").value && $("fDate").value === "0") $("fDate").value = ""; syncDayBtns(); apply(); });
+$("fDays").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return;
+  const d = b.dataset.day; $("fDay").value = $("fDay").value === d ? "" : d;
+  if ($("fDay").value && $("fDate").value === "0") $("fDate").value = "";
+  syncDayBtns(); apply(); });
 $("fGia").addEventListener("change", () => { $("giaCustom").hidden = $("fGia").value !== "custom"; apply(); });
 let tg; ["gMin","gMax"].forEach(id => $(id).addEventListener("input", () => { clearTimeout(tg); tg = setTimeout(apply, 300); }));
-$("fSrc").addEventListener("change", () => { fillProvs(); apply(); });
+$("fSrc").addEventListener("change", () => { fillProvs(); fillDays(); apply(); });
 $("fProv").addEventListener("change", () => { fillHeads(); apply(); });
 $("fHead").addEventListener("change", () => { fillLetters(); apply(); });
 $("fLetters").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; LETTER = LETTER === b.dataset.l ? "" : b.dataset.l; fillLetters(); apply(); });
@@ -389,9 +431,9 @@ $("fDigits").addEventListener("click", e => { const b = e.target.closest("button
 // Tránh số: nút tròn giống NÚT, chọn nhiều
 $("fAvoid").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; const d = b.dataset.a; AVOID.has(d) ? AVOID.delete(d) : AVOID.add(d); b.classList.toggle("on", AVOID.has(d)); apply(); });
 $("reset").addEventListener("click", () => {
-  $("q").value = ""; ["fSrc","fFmt","fYear","fProv","fType","fMenh","fHead","fDate","fGia","gMin","gMax"].forEach(id => $(id).value = ""); $("giaCustom").hidden = true;
+  $("q").value = ""; ["fSrc","fFmt","fYear","fProv","fType","fMenh","fHead","fDate","fDay","fGia","gMin","gMax"].forEach(id => $(id).value = ""); $("giaCustom").hidden = true;
   LETTER = ""; DIG.clear(); AVOID.clear(); document.querySelectorAll("#fAvoid button").forEach(b => b.classList.remove("on"));
-  document.querySelectorAll("#fDigits button").forEach(b => b.classList.remove("on")); $("sort").value = "hot"; fillProvs.init = false; fillProvs(); apply();
+  document.querySelectorAll("#fDigits button").forEach(b => b.classList.remove("on")); $("sort").value = "hot"; fillProvs.init = false; fillProvs(); fillDays(); apply();
 });
 $("more").addEventListener("click", render);
 $("tb").addEventListener("change", e => {
